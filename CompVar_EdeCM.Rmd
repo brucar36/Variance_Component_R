@@ -1,0 +1,234 @@
+---
+title: "Componentes de Varianzas"
+author: "Bruno Cardelli"
+output: pdf_document
+---
+
+# Paquete para hacer ANOVA de Factores Mixtos
+```{r}
+# https://journal.r-project.org/articles/RJ-2017-011/
+library(EMSaov)
+```
+
+
+# Datos Ejercicio 7
+```{r}
+datos <- read.csv2("HOJAS.csv")
+```
+
+## ANOVA Ejercicio 7
+```{r}
+anova.result <- EMSanova(
+  formula = DETER ~ ARBOL + HOJA,
+  data = datos,
+  type = c("R", "R"), # Ambos son Factores Aleatorios(Random) 
+  nested = c(NA, "ARBOL"), # Hoja esta anidado a ARBOL           
+  level = c(1, 1)   # Ambos son de categoria 1         
+)
+anova.result
+```
+
+# Funcion que uso para calcular la Sigma^2
+* La programe un poco de estructura mia y un poco bastante de AI, porque queria que funcione en cualquier ANOVA que se le de de el paquete que uso.
+```{r}
+calcular_componentes_varianza_generico <- function(anova_result) {
+  MS <- anova_result$MS
+  EMS <- anova_result$EMS
+  nombres <- rownames(anova_result)
+  
+  # Identificar índice del error
+  idx_error <- which(nombres == "Residuals")
+  MS_error <- MS[idx_error]
+  
+  # Función para extraer coeficientes y factores de un EMS
+  extraer_coeficientes <- function(ems) {
+    patron <- "([0-9]+)\\s*([A-Za-z0-9_():*]+)"
+    matches <- regmatches(ems, gregexpr(patron, ems))[[1]]
+    coeficientes <- lapply(matches, function(x) {
+      parts <- regmatches(x, regexec(patron, x))[[1]]
+      list(factor = parts[3], coef = as.numeric(parts[2]))
+    })
+    return(coeficientes)
+  }
+  
+  # Objeto para guardar todas las varianzas estimadas
+  sigma2_componentes <- list()
+  sigma2_componentes[["Residuals"]] <- MS_error
+  
+  # Estimar varianzas aleatorias primero
+  for (i in seq_along(nombres)) {
+    if (nombres[i] != "Residuals") {
+      ems <- EMS[i]
+      ems_terminos <- unlist(strsplit(ems, "\\+"))
+      ems_terminos <- trimws(ems_terminos)
+      ems_terminos_sin_error <- ems_terminos[!grepl("^\\s*Error\\s*$", ems_terminos)]
+      
+      if (length(ems_terminos_sin_error) == 1) {
+        ems_unico <- trimws(ems_terminos_sin_error[[1]])
+        coeficientes <- extraer_coeficientes(ems_unico)
+        if (length(coeficientes) == 1) {
+          coef <- coeficientes[[1]]$coef
+          var <- (MS[i] - MS_error) / coef
+          sigma2_componentes[[nombres[i]]] <- max(var, 0)
+        }
+      }
+    }
+  }
+  
+  # Estimar varianzas restantes
+  estimar_sigma2 <- function(ms, ems, sigma2_componentes) {
+    coeficientes <- extraer_coeficientes(ems)
+    ajuste <- sigma2_componentes[["Residuals"]]
+    for (c in coeficientes) {
+      if (c$factor %in% names(sigma2_componentes)) {
+        ajuste <- ajuste + c$coef * sigma2_componentes[[c$factor]]
+      }
+    }
+    for (c in coeficientes) {
+      if (!(c$factor %in% names(sigma2_componentes))) {
+        sigma2 <- (ms - ajuste) / c$coef
+        return(list(factor = c$factor, valor = max(sigma2, 0)))
+      }
+    }
+    return(NULL)
+  }
+  
+  # Calcular todas las sigma2
+  resultados <- data.frame(
+    Componente = nombres,
+    Sigma2 = NA
+  )
+  
+  for (i in seq_along(nombres)) {
+    nombre <- nombres[i]
+    if (nombre == "Residuals") {
+      resultados$Sigma2[i] <- MS_error
+    } else if (nombre %in% names(sigma2_componentes)) {
+      resultados$Sigma2[i] <- sigma2_componentes[[nombre]]
+    } else {
+      estimado <- estimar_sigma2(MS[i], EMS[i], sigma2_componentes)
+      if (!is.null(estimado)) {
+        sigma2_componentes[[nombre]] <- estimado$valor
+        resultados$Sigma2[i] <- estimado$valor
+      }
+    }
+  }
+  
+  return(resultados)
+}
+```
+
+## Calculo Sigma^2
+```{r}
+tabla_E_CM <- calcular_componentes_varianza_generico(anova.result)
+print(tabla_E_CM)
+```
+## Procentajes y Grafico de Torta
+```{r}
+# Usar los valores y nombres desde tabla_E_CM
+valores <- tabla_E_CM$Sigma2
+nombres <- tabla_E_CM$Componente
+# Calcular porcentajes
+porcentajes <- round(valores/sum(valores)*100, 2)
+# Agrego y muestro la tabla con procentajes
+tabla_E_CM$Procentajes <- porcentajes
+tabla_E_CM
+# Grafico
+# Crear etiquetas
+etiquetas <- paste(nombres, "-", round(tabla_E_CM$Procentajes, 2), "%")
+# Generar colores
+colores <- rainbow(nrow(tabla_E_CM))
+# Graficar
+pie(tabla_E_CM$Sigma2, labels = etiquetas,
+    col = colores, main = "Procentaje de Varianza")
+```
+
+
+# Datos WhatsApp - Ejercicio 10
+* No sabia que era A, B o SSE en la base de datos
+```{r}
+datos <- read.csv2("PESTICIDA_Salida.csv")
+head(datos)
+```
+
+# ANOVA con ARBOL Factor Aleatorio
+```{r}
+anova.result <- EMSanova(
+  formula = B ~ ANIO + CHACRA + PESTICIDA + ARBOL,
+  data = datos,
+  type = c("F", "F", "F", "R"),  # ARBOL es aleatorio(Random)
+  nested = c(NA, NA, NA, c("ANIO*CHACRA*PESTICIDA")),  
+  # ARBOL anidado en la combinación ANIO*CHACRA*PESTICIDA
+  level = c(1, 1, 1, 2) 
+)
+anova.result
+```
+
+## Calculo de Sigma^2
+* Usando mi funcion anteriormente programada
+```{r}
+tabla_E_CM <- calcular_componentes_varianza_generico(anova.result)
+tabla_E_CM
+```
+
+## Procentajes y Grafico de Torta
+```{r}
+# Usar los valores y nombres desde tabla_E_CM
+valores <- tabla_E_CM$Sigma2
+nombres <- tabla_E_CM$Componente
+# Calcular porcentajes
+porcentajes <- round(valores/sum(valores)*100, 2)
+# Agrego y muestro la tabla con procentajes
+tabla_E_CM$Procentajes <- porcentajes
+tabla_E_CM
+# Grafico
+# Crear etiquetas
+etiquetas <- paste(nombres, "-", round(tabla_E_CM$Procentajes, 2), "%")
+# Generar colores
+colores <- rainbow(nrow(tabla_E_CM))
+# Graficar
+pie(tabla_E_CM$Sigma2, labels = etiquetas,
+    col = colores, main = "Porcentaje de Varianza")
+```
+
+# ANOVA con ANIO y ARBOL Factor Aleatorio
+```{r}
+anova.result <- EMSanova(
+  formula = B ~ ANIO + CHACRA + PESTICIDA + ARBOL,
+  data = datos,
+  type = c("R", "F", "F", "R"),  
+  # ANIO y ARBOL son aleatorio(Random)
+  nested = c(NA, NA, NA, c("ANIO*CHACRA*PESTICIDA")),  
+  # ARBOL anidado en la combinación ANIO*CHACRA*PESTICIDA
+  level = c(1, 1, 1, 2) 
+)
+anova.result
+anova.result$EMS
+```
+
+# Calculo de Sigma^2
+* Usando mi funcion anteriormente programada
+```{r}
+tabla_E_CM <- calcular_componentes_varianza_generico(anova.result)
+print(tabla_E_CM)
+```
+
+## Procentajes y Grafico de Torta
+```{r}
+# Usar los valores y nombres desde tabla_E_CM
+valores <- tabla_E_CM$Sigma2
+nombres <- tabla_E_CM$Componente
+# Calcular porcentajes
+porcentajes <- round(valores/sum(valores)*100, 2)
+# Agrego y muestro la tabla con procentajes
+tabla_E_CM$Procentajes <- porcentajes
+tabla_E_CM
+# Grafico
+# Crear etiquetas
+etiquetas <- paste(nombres, "-", round(tabla_E_CM$Procentajes, 2), "%")
+# Generar colores
+colores <- rainbow(nrow(tabla_E_CM))
+# Graficar
+pie(tabla_E_CM$Sigma2, labels = etiquetas,
+    col = colores, main = "Porcentaje de Varianza")
+```

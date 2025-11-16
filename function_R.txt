@@ -1,0 +1,55 @@
+# https://journal.r-project.org/articles/RJ-2017-011/
+library(EMSaov)
+
+anova.result <- EMSanova(
+formula = DETER ~ ARBOL + HOJA,
+data = datos,
+type = c("R", "R"), # Ambos son Factores Aleatorios(Random)
+nested = c(NA, "ARBOL"), # Hoja esta anidado a ARBOL
+level = c(1, 1)
+# Ambos son de categoria 1
+)
+anova.result
+
+calcular_componentes_varianza_generico <- function(anova_result) {
+MS <- anova_result$MS
+EMS <- anova_result$EMS
+nombres <- rownames(anova_result)
+# Identificar índice del error
+idx_error <- which(nombres == "Residuals")
+MS_error <- MS[idx_error]
+# Función para extraer coeficientes y factores de un EMS
+extraer_coeficientes <- function(ems) {
+patron <- "([0-9]+)\\s*([A-Za-z0-9_():*]+)"
+matches <- regmatches(ems, gregexpr(patron, ems))[[1]]
+coeficientes <- lapply(matches, function(x) {
+parts <- regmatches(x, regexec(patron, x))[[1]]
+})list(factor = parts[3], coef = as.numeric(parts[2]))
+return(coeficientes)
+}
+# Objeto para guardar todas las varianzas estimadas
+sigma2_componentes <- list()
+sigma2_componentes[["Residuals"]] <- MS_error
+# Estimar varianzas aleatorias primero
+for (i in seq_along(nombres)) {
+if (nombres[i] != "Residuals") {
+ems <- EMS[i]
+ems_terminos <- unlist(strsplit(ems, "\\+"))
+ems_terminos <- trimws(ems_terminos)
+ems_terminos_sin_error <- ems_terminos[!grepl("ˆ\\s*Error\\s*$", ems_terminos)]
+if (length(ems_terminos_sin_error) == 1) {
+ems_unico <- trimws(ems_terminos_sin_error[[1]])
+coeficientes <- extraer_coeficientes(ems_unico)
+if (length(coeficientes) == 1) {
+coef <- coeficientes[[1]]$coef
+var <- (MS[i] - MS_error) / coef
+}}}sigma2_componentes[[nombres[i]]] <- max(var, 0)
+}
+# Estimar varianzas restantes
+estimar_sigma2 <- function(ms, ems, sigma2_componentes) {
+coeficientes <- extraer_coeficientes(ems)
+ajuste <- sigma2_componentes[["Residuals"]]
+for (c in coeficientes) {
+if (c$factor %in% names(sigma2_componentes)) {
+}ajuste <- ajuste + c$coef * sigma2_componentes[[c$factor]]
+}
